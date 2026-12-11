@@ -16,6 +16,9 @@ dist/
 build/
 .output/
 *.tsbuildinfo
+.claude/
+CLAUDE.md
+.npmrc
 
 # Azure Functions & Azurite local emulator files
 bin/
