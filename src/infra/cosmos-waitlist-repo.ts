@@ -95,6 +95,30 @@ export class CosmosWaitlistRepository implements IWaitlistRepository {
     }
   }
 
+  /** A concurrent completion is safe. Never overwrite a later subscription. */
+  async markNotified({ etag, ...entry }: StoredSubscription): Promise<void> {
+    if (entry.status !== 'waiting' || !etag.trim() || etag.trim() === '*')
+      throw new Error('Invalid waiting entry');
+    const item = this.container.item(entry.id, entry.modelId);
+    const now = new Date().toISOString();
+    try {
+      await item.replace(
+        { ...entry, status: 'notified', notifiedAt: now, updatedAt: now },
+        { accessCondition: { type: 'IfMatch', condition: etag } }
+      );
+    } catch (error) {
+      if (!hasCode(error, 412)) throw error;
+      const latest = stored((await item.read<Document>()).resource);
+      if (
+        latest.status !== 'notified' ||
+        latest.createdAt !== entry.createdAt ||
+        latest.studentId !== entry.studentId ||
+        latest.modelId !== entry.modelId
+      )
+        throw error;
+    }
+  }
+
   /** Only waiting students in the specified partition can receive availability alerts. */
   async listWaiting(modelId: string) {
     const { resources } = await this.container.items

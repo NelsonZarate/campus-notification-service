@@ -139,3 +139,22 @@ it('rejects another service database', () => {
     })
   ).toThrow('Invalid NotificationDB');
 });
+
+it('records notification once with an ETag and tolerates a concurrent completion', async () => {
+  const { repo, docs, item } = setup();
+  const { subscription } = await repo.subscribe(entry);
+  await Promise.all([repo.markNotified(subscription), repo.markNotified(subscription)]);
+  expect(item).toHaveBeenCalledWith(subscription.id, entry.modelId);
+  const doc = docs.get(subscription.id)!;
+  expect(doc.status).toBe('notified');
+  expect(doc.notifiedAt).toBeTruthy();
+  expect(doc.updatedAt).toBe(doc.notifiedAt);
+  expect(doc).not.toHaveProperty('etag');
+});
+it('does not overwrite a newer waiting entry after a stale send', async () => {
+  const { repo, docs } = setup();
+  const { subscription } = await repo.subscribe(entry);
+  docs.get(subscription.id)!._etag = 'v2';
+  await expect(repo.markNotified(subscription)).rejects.toMatchObject({ code: 412 });
+  expect(docs.get(subscription.id)?.status).toBe('waiting');
+});
