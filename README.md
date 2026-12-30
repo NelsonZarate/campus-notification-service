@@ -37,3 +37,38 @@ one ID per partition. A conflicting create reads the existing entry and
 returns created=false if it is still waiting. A closed entry can be reopened
 with its current ETag. This reuses the record and starts a new waiting period.
 listWaiting queries one model partition in order of creation.
+
+## Access checks for tasks 3.3.1, 3.3.3 and 3.4.2
+
+Azure Functions delegates authentication to the application middleware.
+Use the Auth0 tenant hostname without a URL scheme in AUTH0_DOMAIN. Set
+AUTH0_AUDIENCE to the API identifier. AUTH0_ROLES_CLAIM defaults to the
+audience without its trailing slash followed by /roles. Never use a client
+secret or an ID token in place of an access token.
+
+| POST path | Required credential | Rejected request |
+| --- | --- | --- |
+| /api/waitlist | Auth0 bearer access token with the student role | 401 for missing or invalid credentials, 403 for a valid identity without student |
+| /api/internal/events/collected | x-service-key | 401 for missing or invalid keys |
+| /api/internal/events/returned | x-service-key | 401 for missing or invalid keys |
+
+For the internal routes, configure INTERNAL_SERVICE_KEY to match the calling
+Loan Service in the same environment. Keep it in private backend settings.
+A missing or placeholder server key returns 503. Verification infrastructure
+failures also return 503. Do not send internal keys to the browser or commit
+them to Git. GET /api/health is public.
+
+At this stage an authorised request returns 501. No subscriptions are saved
+and no emails are sent until the handlers for tasks 4.2 and 4.4 are added.
+
+Run `npm run verify` for offline tests with signed local JWTs and temporary
+keys. To check the local Functions host, run `npm start` and in another shell run
+
+```bash
+curl -i -X POST http://localhost:7073/api/waitlist
+curl -i -X POST http://localhost:7073/api/internal/events/collected
+curl -i -X POST http://localhost:7073/api/internal/events/returned -H 'x-service-key: invalid'
+```
+
+With a configured service key all three requests should return 401.
+For the Catalogue counterpart, run `npm test -- src/middleware/require-service-key.test.ts src/functions/internal-units-http.test.ts` in its repository.
