@@ -193,3 +193,42 @@ isolated test model with only consenting inboxes. Confirm both the receipt
 and each alert, check status and notifiedAt in NotificationDB and replay
 the event. Confirm no second email arrives. Do not send sample events to a
 model with other users waiting.
+
+## Notification CI/CD (6.2.3)
+
+Pull requests into main run Node 22 checks, a production dependency audit,
+offline tests with JUnit and coverage, and a TypeScript build. The ZIP contains
+host.json, package metadata, compiled functions and production dependencies.
+No live email or Azure credentials are needed to verify a PR.
+
+A push to main publishes the verified ZIP to Test via OIDC. For a manual run
+select **Notification CI/CD** on main. The default checks option only verifies.
+Selecting staging runs Test then Staging. Selecting production runs Test,
+Staging and Production in order using the same ZIP. Each promotion requires
+a successful previous deployment and smoke checks. Configure required reviewers
+and main-only deployment branches on both higher environments before promotion.
+The guard checks for reviewers before GitHub can create a missing environment.
+
+Each GitHub environment needs AZURE_CLIENT_ID, AZURE_TENANT_ID and
+AZURE_SUBSCRIPTION_ID as secrets and AZURE_FUNCTIONAPP_NAME as a variable.
+Use a separate federated identity with Website Contributor on the matching
+Function App. The Terraform suffix for production is prod. The workflow
+expects func-notif-<suffix>-<student_id> in rg-campus-loan-<suffix>.
+
+Set the runtime credentials on the Function App separately. Before publishing,
+the workflow checks the settings listed in scripts/check-settings.cjs including
+the HTTPS Catalogue URL, NotificationDB, Auth0 Machine-to-Machine credentials
+and Resend sender and key. Missing settings stop publication. The check cannot
+verify credential validity. Keep local.settings.json out of Git and the ZIP.
+
+Run the same probes locally with the Functions host running.
+
+```bash
+APP_URL=http://localhost:7073 node scripts/smoke.cjs
+```
+
+Health must return 200. Anonymous requests to the waitlist, verification and
+both internal event routes must return 401 with the expected challenge and
+correlation ID. These probes cannot confirm real email delivery. After the
+Test deployment, repeat the two-student handover with controlled inboxes and
+confirm the subscription changes to notified.

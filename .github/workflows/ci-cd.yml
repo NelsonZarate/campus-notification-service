@@ -1,0 +1,115 @@
+name: Notification CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Last environment to deploy from main
+        type: choice
+        default: checks
+        options: [checks, test, staging, production]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: notification-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify:
+    name: Notification checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Audit production dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Check types
+        run: npm run typecheck
+
+      - name: Lint TypeScript
+        run: npm run lint
+
+      - name: Run all tests including waitlist and email delivery
+        run: npm run test:ci
+
+      - name: Build Azure Functions
+        run: npm run build
+
+      - name: Save coverage and JUnit results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: notification-test-results
+          path: coverage/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Package the compiled functions and production dependencies
+        run: |
+          mkdir -p package/dist
+          cp host.json package.json package-lock.json package/
+          cp -R dist/src package/dist/
+          npm ci --prefix package --omit=dev --ignore-scripts --no-audit --no-fund
+          test -f package/dist/src/functions/health.js
+          test -f package/dist/src/functions/notification-http.js
+          test -f package/dist/src/functions/loan-event-http.js
+          test -f package/dist/src/functions/verification-http.js
+          python3 -m zipfile -c notification.zip package/*
+
+      - name: Save deployment package
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target != 'checks'))
+        uses: actions/upload-artifact@v7
+        with:
+          name: notification-functions
+          path: notification.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  test:
+    needs: verify
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target != 'checks'))
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      target: test
+
+  staging:
+    needs: test
+    if: inputs.target == 'staging' || inputs.target == 'production'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      target: staging
+
+  production:
+    needs: staging
+    if: inputs.target == 'production'
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      target: production
