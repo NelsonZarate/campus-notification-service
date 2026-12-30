@@ -57,7 +57,7 @@ A missing or placeholder server key returns 503. Verification infrastructure
 failures also return 503. Do not send internal keys to the browser or commit
 them to Git. GET /api/health is public.
 
-Authorised internal event requests return 501 until task 4.4.
+Authorised internal event requests require a valid JSON body. See Loan events below.
 
 ## Join a waitlist
 
@@ -123,8 +123,7 @@ Notification Function App settings. Never commit keys or expose them in Vite.
 - RESEND_FROM_EMAIL is a plain sender address on that domain, without a display name.
 
 For task 4.3.3, use a mailbox you control and check both the Resend delivery
-event and the inbox. The preview does not exercise live delivery. Task 4.4
-will connect the provider to the internal event handlers. Auth0 verification
+event and the inbox. The preview does not exercise live delivery. The internal event handlers use the configured provider. Auth0 verification
 uses a separate API and does not use this provider.
 
 ## Task 4.3.3 — live delivery check
@@ -144,3 +143,53 @@ Repeating the same test for the same sender and recipient reuses the same
 idempotency key within Resend's 24-hour window. Check the message ID in
 Resend, then confirm the subject and sample content in the receiving mailbox.
 Keep screenshots free of API keys and private addresses.
+
+## Loan events (4.4)
+
+Only Loan Service should call these endpoints. Supply x-service-key and
+x-correlation-id server-side. Derive studentEmail from a verified borrower
+profile and reuse the stored loan fields on retries. Never accept a recipient
+from the staff browser. The Loan client is separate work in task 2B.4.
+
+POST /api/internal/events/collected
+
+```json
+{
+  "loanId": "loan-1", "assetTag": "CAM-01",
+  "studentEmail": "student@example.org", "studentName": "Alex",
+  "collectedAt": "2026-12-30T10:00:00Z", "dueDate": "2027-01-01T09:00:00Z"
+}
+```
+
+POST /api/internal/events/returned
+
+```json
+{
+  "loanId": "loan-1", "assetTag": "CAM-01",
+  "studentEmail": "student@example.org", "studentName": "Alex",
+  "returnedAt": "2026-12-31T14:00:00Z", "releasePending": false,
+  "modelId": "eos-r6", "model": "Canon EOS R6"
+}
+```
+
+studentName and the display name model are optional. Send the return event
+only after Catalogue confirms release. Notification trusts that confirmation.
+Only subscriptions waiting for that model at or before returnedAt qualify.
+Each student gets a separate message. A successful provider response records
+notified and notifiedAt with an ETag check. This means accepted for sending,
+not guaranteed inbox delivery.
+
+Expect 401 for a wrong key, 400 for invalid input, 200 on success and 503
+on incomplete processing. Check borrowerAccepted, alertsAccepted, failed
+and preview. Retry the original payload for transient failures within the
+24-hour Resend key window. A retry can repeat a call to Resend, but it uses
+the same borrower key per loan event and the same alert key per subscription
+version. No permanent delivery ledger is maintained.
+
+Run npm run verify to test simulated writes, concurrent updates and partial
+failures. With EMAIL_PROVIDER=fake the HTTP routes simulate delivery and
+read the Test queue on return without updating it. For a live trial use an
+isolated test model with only consenting inboxes. Confirm both the receipt
+and each alert, check status and notifiedAt in NotificationDB and replay
+the event. Confirm no second email arrives. Do not send sample events to a
+model with other users waiting.

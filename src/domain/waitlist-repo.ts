@@ -15,4 +15,6 @@ export interface IWaitlistRepository {
   subscribe(entry: WaitlistEntry): Promise<{ subscription: StoredSubscription; created: boolean }>;
   /** Read only active subscriptions for the returned model. */
   listWaiting(modelId: string): Promise<StoredSubscription[]>;
+  /** Complete only the version whose email was accepted. */
+  markNotified(entry: StoredSubscription): Promise<void>;
 }

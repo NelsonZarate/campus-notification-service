@@ -72,8 +72,8 @@ function digest(value: string) {
 }
 
 /** Accept only the configured internal key, comparing fixed-length digests. */
-export function requireServiceKey(handler: HttpHandler): HttpHandler {
-  return protectedRoute(async (req, ctx) => {
+export function requireServiceKey(handler: Parameters<typeof protectedRoute>[0]): HttpHandler {
+  return protectedRoute(async (req, ctx, correlationId) => {
     const expected = process.env.INTERNAL_SERVICE_KEY;
     if (!expected?.trim() || expected.trim() === 'change-in-ci-or-tfvars') {
       ctx.error({ event: 'notification_service_key_unavailable', invocationId: ctx.invocationId });
@@ -81,7 +81,7 @@ export function requireServiceKey(handler: HttpHandler): HttpHandler {
     }
     const key = req.headers.get('x-service-key');
     if (!key || !timingSafeEqual(digest(key), digest(expected))) return unauthorised('ServiceKey');
-    return handler(req, ctx);
+    return handler(req, ctx, correlationId);
   });
 }
 

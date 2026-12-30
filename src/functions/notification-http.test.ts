@@ -2,7 +2,8 @@ import { HttpRequest, HttpResponse, InvocationContext, type HttpHandler } from '
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { requireRole, requireServiceKey } from '../middleware/guards';
 import { createVerifier, type VerifyAccessToken } from '../middleware/verify-access-token';
-import { waitlistHttp, loanEventHttp } from './notification-http';
+import { waitlistHttp } from './notification-http';
+import { createLoanEventHandler } from './loan-event-http';
 
 // Use real signature and claim checks with local public keys in place of the network resolver.
 const local = vi.hoisted(() => ({ verify: vi.fn<VerifyAccessToken>() }));
@@ -110,7 +111,8 @@ it('fails closed if the verifier is unavailable', async () => {
   expect(await response.text()).not.toContain('private');
 });
 
-for (const event of ['collected', 'returned']) {
+for (const event of ['collected', 'returned'] as const) {
+  const loanEventHttp = createLoanEventHandler(event);
   const path = 'internal/events/' + event;
   it.each([undefined, '', 'wrong', 'offline-test-keX'])(
     event + ' rejects missing or invalid keys %# even with a JWT',
@@ -126,9 +128,9 @@ for (const event of ['collected', 'returned']) {
       expect(await response.text()).not.toContain(secret);
     }
   );
-  it(event + ' accepts the correct key but does not claim delivery', async () => {
+  it(event + ' checks the request body after authentication', async () => {
     vi.stubEnv('INTERNAL_SERVICE_KEY', secret);
-    expect((await post(loanEventHttp, { 'x-service-key': secret }, path)).status).toBe(501);
+    expect((await post(loanEventHttp, { 'x-service-key': secret }, path)).status).toBe(400);
   });
 }
 it.each([undefined, '', '  ', 'change-in-ci-or-tfvars'])(
