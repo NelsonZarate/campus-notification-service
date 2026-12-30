@@ -12,10 +12,11 @@ import {
   type VerifyAccessToken,
 } from './verify-access-token';
 
-type StudentHandler = (
+type AuthenticatedHandler = (
   request: HttpRequest,
   context: InvocationContext,
-  user: Principal
+  user: Principal,
+  correlationId: string
 ) => HttpResponseInit | Promise<HttpResponseInit>;
 
 function unauthorised(scheme: 'Bearer' | 'ServiceKey') {
@@ -27,12 +28,18 @@ function unauthorised(scheme: 'Bearer' | 'ServiceKey') {
 }
 
 /** Apply common privacy and tracing headers to both rejected and accepted requests. */
-function protectedRoute(handler: HttpHandler): HttpHandler {
+function protectedRoute(
+  handler: (
+    req: HttpRequest,
+    ctx: InvocationContext,
+    correlationId: string
+  ) => ReturnType<HttpHandler>
+): HttpHandler {
   return async (request, context) => {
     const supplied = request.headers.get('x-correlation-id');
     const correlationId =
       supplied && /^[A-Za-z0-9_-][A-Za-z0-9_.:-]{0,127}$/.test(supplied) ? supplied : randomUUID();
-    const response = await handler(request, context);
+    const response = await handler(request, context, correlationId);
     const headers = new Headers(response.headers);
     headers.set('Cache-Control', 'no-store');
     headers.set('x-correlation-id', correlationId);
@@ -43,9 +50,9 @@ function protectedRoute(handler: HttpHandler): HttpHandler {
 const verifyToken = createVerifier();
 
 /** Check Auth0 before parsing a subscription or accessing storage. */
-export function requireRole(role: Role, verify: VerifyAccessToken = verifyToken) {
-  return (handler: StudentHandler): HttpHandler =>
-    protectedRoute(async (req, ctx) => {
+function authenticated(role: Role | undefined, verify: VerifyAccessToken = verifyToken) {
+  return (handler: AuthenticatedHandler): HttpHandler =>
+    protectedRoute(async (req, ctx, correlationId) => {
       let user: Principal | null;
       try {
         user = await verify(req.headers.get('authorization'));
@@ -54,8 +61,9 @@ export function requireRole(role: Role, verify: VerifyAccessToken = verifyToken)
         return { status: 503, jsonBody: { error: 'Authentication unavailable' } };
       }
       if (!user) return unauthorised('Bearer');
-      if (!user.roles.includes(role)) return { status: 403, jsonBody: { error: 'Forbidden' } };
-      return handler(req, ctx, user);
+      if (role && !user.roles.includes(role))
+        return { status: 403, jsonBody: { error: 'Forbidden' } };
+      return handler(req, ctx, user, correlationId);
     });
 }
 
@@ -76,3 +84,11 @@ export function requireServiceKey(handler: HttpHandler): HttpHandler {
     return handler(req, ctx);
   });
 }
+
+/** Require a specific role for business operations. */
+export function requireRole(role: Role, verify: VerifyAccessToken = verifyToken) {
+  return authenticated(role, verify);
+}
+
+/** Account verification also works before the first role assignment. */
+export const requireAccount = authenticated(undefined);

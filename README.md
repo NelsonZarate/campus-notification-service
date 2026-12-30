@@ -2,7 +2,7 @@
 
 Azure Functions v4 on Node.js 22 handles the device waitlist for Campus Device Loan.
 Tasks 4.1.1 and 4.1.2 cover local startup and the storage adapter.
-The public subscription endpoint and email delivery are separate tasks.
+Task 4.2 adds student subscriptions. Email delivery is still pending.
 
 ## Run locally
 
@@ -30,8 +30,7 @@ The adapter uses COSMOS_ENDPOINT, COSMOS_KEY and COSMOS_DATABASE_NAME.
 COSMOS_DATABASE_ID is supported for local settings. The database must be
 NotificationDB. The service never creates cloud resources at startup.
 
-Use `new CosmosWaitlistRepository(openWaitlistContainer())` when wiring
-the subscription handler. Supply the verified student identity to subscribe.
+The handler opens the Cosmos repository on the first valid subscription.
 The document ID is a stable hash of model ID and student ID. Cosmos enforces
 one ID per partition. A conflicting create reads the existing entry and
 returns created=false if it is still waiting. A closed entry can be reopened
@@ -58,8 +57,21 @@ A missing or placeholder server key returns 503. Verification infrastructure
 failures also return 503. Do not send internal keys to the browser or commit
 them to Git. GET /api/health is public.
 
-At this stage an authorised request returns 501. No subscriptions are saved
-and no emails are sent until the handlers for tasks 4.2 and 4.4 are added.
+Authorised internal event requests return 501 until task 4.4.
+
+## Join a waitlist
+
+Send `POST /api/waitlist` with a student bearer token and JSON `{"modelId":"eos-r6"}`.
+Set CATALOGUE_SERVICE_URL to the Catalogue origin (default http://localhost:7071).
+Use the deployed HTTPS origin in Azure. The API checks stock via GET /api/devices
+and retrieves the same student's verified email from Auth0 /userinfo using the
+access token. Request openid, profile and email scopes at login.
+
+Expect 201 for a new subscription and 200 with the same id and createdAt on
+a repeat while out of stock. The response includes modelId and status.
+Invalid input returns 400, an unverified profile 403, an unknown model 404,
+available stock 409 and dependency failures 503. Joining does not send email.
+Stock is checked at request time and can change before the Cosmos write.
 
 Run `npm run verify` for offline tests with signed local JWTs and temporary
 keys. To check the local Functions host, run `npm start` and in another shell run
@@ -72,3 +84,20 @@ curl -i -X POST http://localhost:7073/api/internal/events/returned -H 'x-service
 
 With a configured service key all three requests should return 401.
 For the Catalogue counterpart, run `npm test -- src/middleware/require-service-key.test.ts src/functions/internal-units-http.test.ts` in its repository.
+
+## Auth0 verification
+
+Enable Verification Email (using Link) in Auth0 email templates for database
+signups. Test with a new address you control. Check Monitoring > Logs for
+failed notifications. Signup does not call the resend endpoint.
+
+For manual retries authorise a dedicated Machine to Machine application for
+Auth0 Management API with only update:users. This permission allows user
+updates across the tenant. Keep AUTH0_M2M_CLIENT_ID and AUTH0_M2M_CLIENT_SECRET
+in private Notification settings only. Restart the Functions host after editing.
+Use the tenant domain for AUTH0_DOMAIN. Never put secrets in Vite or Git.
+
+POST /api/account/verification-email requires a CampusKit bearer token.
+Only the authenticated database account can request its own link. A 202
+confirms queuing, not delivery. A 200 means already verified. Throttling
+is per account per worker for 60 seconds. Use a shared limiter before scaling.
