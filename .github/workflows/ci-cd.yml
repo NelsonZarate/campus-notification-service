@@ -84,15 +84,67 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+      - name: Require existing approval rules before requesting promotion
+        if: github.ref == 'refs/heads/main' && (inputs.target == 'staging' || inputs.target == 'production')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LAST_STAGE: ${{ inputs.target }}
+        run: |
+          for stage in staging production; do
+            gh api "repos/$GITHUB_REPOSITORY/environments/$stage" |
+              jq -e 'any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length > 0))'
+            if [[ "$stage" == "$LAST_STAGE" ]]; then break; fi
+          done
+
   test:
     needs: verify
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target != 'checks'))
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/deploy.yml
-    with:
-      target: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: test
+    env:
+      TARGET: test
+    steps: &deploy
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: notification-functions
+      - name: Sign in to Azure with OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Check Function App configuration without logging values
+        env:
+          APP_NAME: ${{ vars.AZURE_FUNCTIONAPP_NAME }}
+        run: |
+          set -eo pipefail
+          stage="$TARGET"
+          if [[ "$stage" == production ]]; then stage=prod; fi
+          [[ "$APP_NAME" == "func-notif-$stage-"* ]] || { echo "Unexpected Function App for $TARGET"; exit 1; }
+          az functionapp config appsettings list --name "$APP_NAME" \
+            --resource-group "rg-campus-loan-$stage" --only-show-errors -o json |
+            node scripts/check-settings.cjs
+      - name: Deploy verified ZIP to Azure Functions
+        id: publish
+        uses: Azure/functions-action@v1
+        with:
+          app-name: ${{ vars.AZURE_FUNCTIONAPP_NAME }}
+          package: notification.zip
+      - name: Check health and access controls without sending mail
+        env:
+          APP_URL: ${{ steps.publish.outputs.app-url }}
+        run: node scripts/smoke.cjs
 
   staging:
     needs: test
@@ -100,9 +152,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/deploy.yml
-    with:
-      target: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: staging
+    env:
+      TARGET: staging
+    steps: *deploy
 
   production:
     needs: staging
@@ -110,6 +165,9 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/deploy.yml
-    with:
-      target: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    env:
+      TARGET: production
+    steps: *deploy
