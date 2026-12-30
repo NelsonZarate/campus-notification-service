@@ -101,3 +101,46 @@ POST /api/account/verification-email requires a CampusKit bearer token.
 Only the authenticated database account can request its own link. A 202
 confirms queuing, not delivery. A 200 means already verified. Throttling
 is per account per worker for 60 seconds. Use a shared limiter before scaling.
+
+## Transactional emails (4.3.1 and 4.3.2)
+
+Run `npm run verify` for offline tests. Run `npm run preview:emails` from
+this directory and open the HTML or text files in `dist/email-preview/`.
+The preview always uses fake delivery and sample data, even with live credentials.
+
+Use `renderEmail(event)` to build both formats. Collection uses the due date
+from Loan, with UK local time. Each waitlist recipient needs a separate
+message. Pass a stable, opaque idempotency key per event and recipient.
+Retry transient failures with the same key and identical content. Resend
+keeps keys for 24 hours. The fake keeps them for the lifetime of the instance.
+An accepted message ID alone does not confirm delivery.
+
+Configure the following in local.settings.json under Values, or in the
+Notification Function App settings. Never commit keys or expose them in Vite.
+
+- EMAIL_PROVIDER selects fake (offline) or resend (HTTPS). Set it explicitly.
+- RESEND_API_KEY is a dedicated sending key restricted to the verified domain.
+- RESEND_FROM_EMAIL is a plain sender address on that domain, without a display name.
+
+For task 4.3.3, use a mailbox you control and check both the Resend delivery
+event and the inbox. The preview does not exercise live delivery. Task 4.4
+will connect the provider to the internal event handlers. Auth0 verification
+uses a separate API and does not use this provider.
+
+## Task 4.3.3 — live delivery check
+
+Use a verified sender domain and a sending key in private local.settings.json.
+In Bash, run the following from the Notification repository with your own inbox.
+
+```bash
+read -r -p "Your test inbox: " RESEND_TEST_TO
+RESEND_TEST_TO="$RESEND_TEST_TO" npm run test:resend -- --send
+unset RESEND_TEST_TO
+```
+
+This command selects Resend for one labelled sample availability alert only.
+The app can stay in fake mode. It uses no student records or live stock.
+Repeating the same test for the same sender and recipient reuses the same
+idempotency key within Resend's 24-hour window. Check the message ID in
+Resend, then confirm the subject and sample content in the receiving mailbox.
+Keep screenshots free of API keys and private addresses.

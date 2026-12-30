@@ -4,6 +4,8 @@
   "description": "Notification Service - Azure Functions v4",
   "main": "dist/src/functions/*.js",
   "scripts": {
+    "preview:emails": "npm run build && node scripts/preview-emails.cjs",
+    "test:resend": "npm run build && node scripts/test-resend.cjs",
     "build": "tsc",
     "watch": "tsc -w",
     "clean": "rimraf dist",
