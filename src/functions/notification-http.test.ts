@@ -88,15 +88,20 @@ it.each([['staff'], [], undefined, 'student'].map(roles => ({ roles })))(
     expect((await post(waitlistHttp, { authorization })).status).toBe(403);
   }
 );
-it('authorises a student without claiming a subscription was created', async () => {
+it('authorises a student and rejects missing modelId', async () => {
   const authorization = await sign();
-  expect((await post(waitlistHttp, { authorization })).status).toBe(501);
+  expect((await post(waitlistHttp, { authorization })).status).toBe(400);
   const handler = vi.fn(() => ({ status: 204 }));
   await post(requireRole('student')(handler), { authorization });
-  expect(handler).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.anything(), {
-    subject: 'auth0|student1',
-    roles: ['student'],
-  });
+  expect(handler).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(),
+    expect.anything(),
+    {
+      subject: 'auth0|student1',
+      roles: ['student'],
+    },
+    'demo'
+  );
 });
 it('fails closed if the verifier is unavailable', async () => {
   local.verify.mockRejectedValueOnce(new Error('private details'));
